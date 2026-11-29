@@ -393,35 +393,29 @@ function wanted_uninstall()
     while ($theme = $db->fetch_array($query)) {
         update_theme_stylesheet_list($theme['tid']);
     }
-    $db->delete_query("templates", "title LIKE '%wanted%'");
+    $db->delete_query("templates", "title IN ('wanted_bit_global','wanted_forumdisplay','wanted_global','wanted_global_bit','wanted_infos','wanted_profile','wanted_profile_bit','wanted_showthread')");
     // Don't forget this
     rebuild_settings();
 }
 function wanted_activate()
 {
     global $db, $cache;
-    require MYBB_ROOT . "/inc/adminfunctions_templates.php";
-	 find_replace_templatesets("editpost", "#" . preg_quote('{$posticons}') . "#i", '{$wanted_edit}{$posticons}');
+    require_once MYBB_ROOT . "/inc/adminfunctions_templates.php";
     find_replace_templatesets("forumbit_depth1_cat", "#" . preg_quote('<table border="0"') . "#i", '{$forum[\'wanted\']}<table border="0"');
     find_replace_templatesets("forumdisplay_thread", "#" . preg_quote('<span class="thread_start_datetime smalltext">{$thread[\'start_datetime\']}</span></div>
 		</div>') . "#i", '<span class="thread_start_datetime smalltext">{$thread[\'start_datetime\']}</span></div>
 		</div>{$wanted_forumdisplay}');
         find_replace_templatesets("header", "#" . preg_quote('<navigation>') . "#i", '<navigation>   {$wanted_global}');
         find_replace_templatesets("member_profile", "#" . preg_quote('{$awaybit}') . "#i", '{$awaybit} {$wanted_profile}');
-		 find_replace_templatesets("newthread", "#" . preg_quote('{$posticons}') . "#i", '	{$wanted_newthread}{$posticons}');
-	 find_replace_templatesets("showthread", "#" . preg_quote(' <tr><td id="posts_container">') . "#i", '{$wanted_showthread} <tr><td id="posts_container">');
     }
 
 function wanted_deactivate()
 {
-    require MYBB_ROOT . "/inc/adminfunctions_templates.php";
-	ind_replace_templatesets("editpost", "#" . preg_quote('{$wanted_edit}') . "#i", '', 0);
+    require_once MYBB_ROOT . "/inc/adminfunctions_templates.php";
     find_replace_templatesets("forumbit_depth1_cat", "#" . preg_quote('{$forum[\'wanted\']}') . "#i", '', 0);
     find_replace_templatesets("forumdisplay_thread", "#" . preg_quote('{$wanted_forumdisplay}') . "#i", '', 0);
     find_replace_templatesets("header", "#" . preg_quote('{$wanted_global}') . "#i", '', 0);
     find_replace_templatesets("member_profile", "#" . preg_quote('{$wanted_profile}') . "#i", '', 0);
-	  find_replace_templatesets("newthread", "#" . preg_quote('{$wanted_newthread}') . "#i", '', 0);
-		  find_replace_templatesets("showthread", "#" . preg_quote('{$wanted_showthread}') . "#i", '', 0);
 }
 
 function wanted_settings_change()
@@ -431,14 +425,14 @@ function wanted_settings_change()
     $result = $db->simple_select('settinggroups', 'gid', "name='wanted'", array("limit" => 1));
     $group = $db->fetch_array($result);
     if (isset($mybb->input['gid'])) {
-        $wanted_settings_peeker = ($mybb->input['gid'] == $group['gid']) && ($mybb->request_method != 'post');
+        $wanted_settings_peeker = ($mybb->get_input('gid', MyBB::INPUT_INT) == ($group['gid'] ?? 0)) && ($mybb->request_method != 'post');
     }
 }
 function wanted_settings_peek(&$peekers)
 {
     global $mybb, $wanted_settings_peeker;
 
-    if ($wanted_settings_peeker) {
+    if (!empty($wanted_settings_peeker)) {
         $peekers[] = 'new Peeker($(".setting_wanted_above_cat"), $("#row_setting_wanted_cat"),/1/,true)';
 
     }
@@ -448,283 +442,250 @@ function wanted_settings_peek(&$peekers)
  * Hier geht es erstmal darum die Daten in New Thread zu übergeben. Hier wird das Template dafür ausgelesen und es sorgt dafür, dass die Daten nicht verschwinden, wenn man mal auf Vorschau geht.
  */
 
-function wanted_newscene()
+function wanted_forum_ids()
 {
-    global $mybb, $forum, $templates, $lang, $rela, $age, $job, $info, $wanted_newthread, $avatarperson, $post_errors, $thread;
-    //Die Sprachdatei
-    $lang->load('wanted');
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
+    global $mybb;
+    static $ids = null;
+    if ($ids === null) {
+        $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($mybb->settings['wanted_foren'] ?? ''))), function ($fid) {
+            return $fid > 0;
+        })));
+    }
+    return $ids;
+}
 
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($forum['fid'] == $wanted_forum) {
-            if ($mybb->input['previewpost'] || $post_errors) {
-                $relation = htmlspecialchars($mybb->input['relation']);
-                $age = htmlspecialchars($mybb->input['age']);
-                $job = htmlspecialchars($mybb->get_input('job'));
-                $info = htmlspecialchars($mybb->get_input('info'));
-                $avatarperson = htmlspecialchars($mybb->get_input('avatarperson'));
-            } else {
-                $relation = htmlspecialchars($thread['relation']);
-                $age = htmlspecialchars($thread['age']);
-                $job = htmlspecialchars($thread['job']);
-                $info = htmlspecialchars($thread['info']);
-                $avatarperson = htmlspecialchars($thread['avatarperson']);
-            }
-            eval ("\$wanted_newthread = \"" . $templates->get("wanted_infos") . "\";");
+function wanted_is_forum($fid)
+{
+    return in_array((int)$fid, wanted_forum_ids(), true);
+}
+
+function wanted_fields($source = null)
+{
+    global $mybb;
+    $fields = array();
+    foreach (array('relation', 'age', 'job', 'info', 'avatarperson') as $field) {
+        $fields[$field] = $source === null ? $mybb->get_input($field) : (string)($source[$field] ?? '');
+    }
+    return $fields;
+}
+
+function wanted_render_fields($source = null)
+{
+    return array_map('htmlspecialchars_uni', wanted_fields($source));
+}
+
+function wanted_save_fields($tid, $new = false)
+{
+    global $db, $mybb;
+    $tid = (int)$tid;
+    if ($tid <= 0 || $mybb->request_method !== 'post') {
+        return;
+    }
+
+    $fields = array();
+    foreach (wanted_fields() as $key => $value) {
+        // Missing fields in quick edit or custom forms must not erase existing information.
+        if ($new || array_key_exists($key, $mybb->input)) {
+            $fields[$key] = $db->escape_string(my_substr($value, 0, 500));
         }
+    }
+
+    if ($fields) {
+        $db->update_query('threads', $fields, "tid = {$tid}");
     }
 }
 
+function wanted_newscene()
+{
+    global $mybb, $forum, $templates, $lang, $relation, $rela, $age, $job, $info, $wanted_newthread, $avatarperson, $post_errors, $thread;
+    $wanted_newthread = '';
+    if (!wanted_is_forum($forum['fid'] ?? 0)) {
+        return;
+    }
 
-/*
- * Dann wollen wir doch alles mal in die Datenbank speichern und unsere Szenenpartner darüber informieren, dass wir eine neue Szene mit ihnen eröffnet haben.
- * und es werden auch noch Alerts ausgelöst. Wie schön.
- */
+    $lang->load('wanted');
+    $values = wanted_render_fields(!empty($mybb->input['previewpost']) || !empty($post_errors) ? null : (is_array($thread ?? null) ? $thread : array()));
+    extract($values);
+    $rela = $relation;
+    eval("\$wanted_newthread = \"" . $templates->get('wanted_infos') . "\";");
+}
 
 function wanted_newscene_do()
 {
-    global $db, $mybb, $templates, $tid, $forum;
-
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
-
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($forum['fid'] == $wanted_forum) {
-            $wantedinfos = array(
-                "relation" => $db->escape_string($_POST['relation']),
-                "age" => $db->escape_string($_POST['age']),
-                "job" => $db->escape_string($_POST['job']),
-                "info" => $db->escape_string($_POST['info']),
-                "avatarperson" => $db->escape_string($_POST['avatarperson']),
-            );
-
-            $db->update_query("threads", $wantedinfos, "tid = {$tid}");
-        }
+    global $mybb, $tid, $forum;
+    if (wanted_is_forum($forum['fid'] ?? 0)) {
+        wanted_save_fields($tid ?? 0, true);
     }
 }
 
-/* Wir möchten die Szene auch editieren */
 function wanted_editscene()
 {
-    global $mybb, $db, $templates, $forum, $thread, $post_errors, $lang, $wanted_edit, $scenestatus;
-    $lang->load('wanted');
-
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
-
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($thread['fid'] == $wanted_forum) {
-            $pid = $mybb->get_input('pid', MyBB::INPUT_INT);
-            if ($thread['firstpost'] == $pid) {
-                if ($mybb->input['previewpost'] || $post_errors) {
-                    $relation = htmlspecialchars($mybb->input['relation']);
-                    $age = htmlspecialchars($mybb->input['age']);
-                    $job = htmlspecialchars($mybb->get_input('job'));
-                    $info = htmlspecialchars($mybb->get_input('info'));
-                    $avatarperson = htmlspecialchars($mybb->get_input('avatarperson'));
-                } else {
-                    $age = htmlspecialchars($thread['age']);
-                    $relation = htmlspecialchars($thread['relation']);
-                    $job = htmlspecialchars($thread['job']);
-                    $info = htmlspecialchars($thread['info']);
-                    $avatarperson = htmlspecialchars($thread['avatarperson']);
-                }
-
-
-                eval ("\$wanted_edit = \"" . $templates->get("wanted_infos") . "\";");
-
-            }
-        }
-
+    global $mybb, $templates, $thread, $post_errors, $lang, $wanted_edit;
+    $wanted_edit = '';
+    if (!wanted_is_forum($thread['fid'] ?? 0) || (int)($thread['firstpost'] ?? 0) !== $mybb->get_input('pid', MyBB::INPUT_INT)) {
+        return;
     }
+
+    $lang->load('wanted');
+    extract(wanted_render_fields(!empty($mybb->input['previewpost']) || !empty($post_errors) ? null : $thread));
+    eval("\$wanted_edit = \"" . $templates->get('wanted_infos') . "\";");
 }
 
-/* geänderte Daten  in die Datenbank überspielen*/
 function wanted_editscene_do()
 {
-    global $mybb, $forum, $db, $templates, $thread, $tid;
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
-
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($thread['fid'] == $wanted_forum) {
-
-            $wantedinfos = array(
-                "relation" => $db->escape_string($mybb->input['relation']),
-                "age" => $db->escape_string($mybb->input['age']),
-                "job" => $db->escape_string($mybb->input['job']),
-                "info" => $db->escape_string($mybb->input['info']),
-                "avatarperson" => $db->escape_string($mybb->input['avatarperson']),
-            );
-            $db->update_query("threads", $wantedinfos, "tid = {$tid}");
-        }
+    global $mybb, $thread, $tid, $pid;
+    $edited_pid = (int)($pid ?? $mybb->get_input('pid', MyBB::INPUT_INT));
+    if (wanted_is_forum($thread['fid'] ?? 0) && $edited_pid > 0 && $edited_pid === (int)($thread['firstpost'] ?? 0)) {
+        wanted_save_fields($thread['tid'] ?? $tid ?? 0);
     }
 }
 
 function wanted_showthread()
 {
-    global $thread, $db, $mybb, $forum, $templates, $lang, $wanted_showthread, $relation, $age, $job, $info, $avatar;
-    $lang->load('wanted');
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
-
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($forum['fid'] == $wanted_forum) {
-            $relation = "";
-            $age = "";
-            $job = "";
-            $info = "";
-            $avatar = "";
-
-            // variabeln füllen
-            $relation = $thread['relation'];
-            $age = $thread['age'];
-            $job = $thread['job'];
-            $info = $thread['info'];
-            $avatar = $thread['avatarperson'];
-
-            eval ("\$wanted_showthread = \"" . $templates->get("wanted_showthread") . "\";");
-
-        }
+    global $thread, $forum, $templates, $lang, $wanted_showthread, $relation, $age, $job, $info, $avatar;
+    $wanted_showthread = '';
+    if (!wanted_is_forum($forum['fid'] ?? $thread['fid'] ?? 0)) {
+        return;
     }
+
+    $lang->load('wanted');
+    extract(wanted_render_fields($thread));
+    $avatar = $avatarperson;
+    eval("\$wanted_showthread = \"" . $templates->get('wanted_showthread') . "\";");
 }
 
-function wanted_forumdisplay(&$thread)
+function wanted_forumdisplay($hook_thread = null)
 {
-    global $db, $mybb, $templates, $thread, $foruminfo, $lang, $wanted_forumdisplay;
-    $lang->load('wanted');
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $all_wanted_foren = explode(",", $wanted_foren);
+    global $templates, $thread, $foruminfo, $lang, $wanted_forumdisplay;
+    $wanted_forumdisplay = '';
+    if (!is_array($thread ?? null) || !wanted_is_forum($foruminfo['fid'] ?? $thread['fid'] ?? 0)) {
+        return;
+    }
 
-    foreach ($all_wanted_foren as $wanted_forum) {
-        if ($foruminfo['fid'] == $wanted_forum) {
-            eval ("\$wanted_forumdisplay = \"" . $templates->get("wanted_forumdisplay") . "\";");
+    $lang->load('wanted');
+    // Only the local copy is escaped for the template, not the core thread array.
+    $original_thread = $thread;
+    $thread = array_replace($thread, wanted_render_fields($thread));
+    eval("\$wanted_forumdisplay = \"" . $templates->get('wanted_forumdisplay') . "\";");
+    $thread = $original_thread;
+}
+
+function wanted_visible_forums()
+{
+    global $mybb;
+    $allowed = array();
+    $inactive = array_map('intval', explode(',', (string)get_inactive_forums()));
+    $unviewable = array_map('intval', explode(',', (string)get_unviewable_forums(true)));
+    foreach (wanted_forum_ids() as $fid) {
+        $forum = get_forum($fid);
+        if (!$forum || in_array($fid, $inactive, true) || in_array($fid, $unviewable, true)) {
+            continue;
+        }
+        $permissions = forum_permissions($fid);
+        if (empty($permissions['canview']) || empty($permissions['canviewthreads'])) {
+            continue;
+        }
+        // Do not expose password-protected forum content in global/profile widgets.
+        $protected = false;
+        foreach (array_unique(array_merge(array($fid), array_map('intval', explode(',', (string)($forum['parentlist'] ?? ''))))) as $parent_id) {
+            if ($parent_id > 0) {
+                $parent = get_forum($parent_id);
+                if (!empty($parent['password'])) {
+                    $protected = true;
+                    break;
+                }
+            }
+        }
+        if (!$protected) {
+            $allowed[$fid] = array(
+                'name' => $forum['name'],
+                'own_only' => !empty($permissions['canonlyviewownthreads'])
+            );
         }
     }
+    return $allowed;
 }
 
 function wanted_global()
 {
-    global $db, $mybb, $templates, $lang, $wanted_global, $random_wanted, $wantedlink, $wanted_index;
+    global $db, $mybb, $templates, $lang, $wanted_global, $random_wanted, $wantedlink, $wanted_index, $theme;
+    $wanted_global = $wanted_index = $wanted_bit = $random_wanted = '';
     $lang->load('wanted');
-    // variabeln leeren
-    $wanted_foren = "";
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-     $show_cat = $mybb->settings['wanted_above_cat'];
-
-    $all_wanted_foren = explode(",", $wanted_foren);
-
-    foreach ($all_wanted_foren as $wanted_forum) {
-        $wanted_title = $db->fetch_field($db->simple_select("forums", "name", "fid = {$wanted_forum}"), "name");
-
-        $random_wanted = "";
-        $query = $db->query("SELECT *
-        FROM " . TABLE_PREFIX . "threads
-        where fid = '{$wanted_forum}'
-        and visible = 1
-        ORDER BY RAND() LIMIT 1
-        ");
-
-        while ($row = $db->fetch_array($query)) {
-            $wantedlink = "";
-            $relation = "";
-            $age = "";
-            $job = "";
-            $info = "";
-            $avatar = "";
-            $seeker = "";
-            $seeked_by = "";
-
-            $get_user = get_user($row['uid']);
-
-            $wantedlink = "<a href='showthread.php?tid={$row['tid']}'>{$row['subject']}</a>";
-            $username = format_name($get_user['username'], $get_user['usergroup'], $get_user['displaygroup']);
-            $seeker = build_profile_link($username, $get_user['uid']);
-            $seeked_by = $lang->sprintf($lang->wanted_global_seeker, $seeker);
-            $relation = $row['relation'];
-            $age = $row['age'];
-            $job = $row['job'];
-            $info = $row['info'];
-            $avatar = $row['avatarperson'];
-            eval ("\$random_wanted .= \"" . $templates->get("wanted_global_bit") . "\";");
+    $viewer = (int)($mybb->user['uid'] ?? 0);
+    foreach (wanted_visible_forums() as $fid => $forum) {
+        $wanted_title = htmlspecialchars_uni($forum['name']);
+        $random_wanted = '';
+        $where = "fid = {$fid} AND visible = 1 AND closed NOT LIKE 'moved|%'";
+        if ($forum['own_only']) {
+            $where .= " AND uid = {$viewer}";
         }
-        eval ("\$wanted_bit .= \"" . $templates->get("wanted_bit_global") . "\";");
+        $query = $db->query('SELECT tid,uid,username,subject,relation,age,job,info,avatarperson FROM ' . TABLE_PREFIX . 'threads WHERE ' . $where . ' ORDER BY RAND() LIMIT 1');
+        while ($row = $db->fetch_array($query)) {
+            $wantedlink = '<a href="showthread.php?tid=' . (int)$row['tid'] . '">' . htmlspecialchars_uni($row['subject']) . '</a>';
+            $get_user = get_user((int)$row['uid']);
+            if ($get_user) {
+                $username = format_name(htmlspecialchars_uni($get_user['username']), $get_user['usergroup'], $get_user['displaygroup']);
+                $seeker = build_profile_link($username, (int)$get_user['uid']);
+            } else {
+                $seeker = htmlspecialchars_uni($row['username']);
+            }
+            $seeked_by = $lang->sprintf($lang->wanted_global_seeker, $seeker);
+            extract(wanted_render_fields($row));
+            $avatar = $avatarperson;
+            eval("\$random_wanted .= \"" . $templates->get('wanted_global_bit') . "\";");
+        }
+        eval("\$wanted_bit .= \"" . $templates->get('wanted_bit_global') . "\";");
     }
-    eval ("\$wanted_index = \"" . $templates->get("wanted_global") . "\";");
-      if ($show_cat == 0) {
-    eval ("\$wanted_global = \"" . $templates->get("wanted_global") . "\";");
-      }
+    if ($wanted_bit !== '') {
+        eval("\$wanted_index = \"" . $templates->get('wanted_global') . "\";");
+        if (empty($mybb->settings['wanted_above_cat'])) {
+            $wanted_global = $wanted_index;
+        }
+    }
 }
 
 function wanted_build_forumbits_forum(&$forum)
 {
     global $wanted_index, $mybb;
-    $forum_cat = $mybb->settings['wanted_cat'];
-    $show_cat = $mybb->settings['wanted_above_cat'];
-    if ($show_cat == 1) {
-        if ($forum['fid'] == $forum_cat) {
-            $forum['wanted'] = $wanted_index;
-        }
+    if (!is_array($forum)) {
+        return $forum;
+    }
+    $forum['wanted'] = '';
+    if (!empty($mybb->settings['wanted_above_cat']) && (int)($forum['fid'] ?? 0) === (int)($mybb->settings['wanted_cat'] ?? 0)) {
+        $forum['wanted'] = $wanted_index ?? '';
     }
     return $forum;
 }
 
 function wanted_profile()
 {
-    global $db, $mybb, $templates, $lang, $memprofile, $wanted_profile ;
-    $lang->load('wanted');
-    // variabeln leeren
-    $wanted_foren = "";
-    $uid = 0;
-    // variabel füllen
-    $wanted_foren = $mybb->settings['wanted_foren'];
-    $uid = $memprofile['uid'];
-    if ($mybb->settings['wanted_profile'] == 1) {
-        $wantedquery = $db->query("SELECT *
-    FROM " . TABLE_PREFIX . "threads
-    where fid in ('{$wanted_foren}')
-    and uid = '{$uid}'
-    ORDER BY subject ASC
-    ");
-
-        while ($row = $db->fetch_array($wantedquery)) {
-            $wantedlink = "";
-            $relation = "";
-            $age = "";
-            $job = "";
-            $info = "";
-            $avatar = "";
-            $wantedlink = "<a href='showthread.php?tid={$row['tid']}'>{$row['subject']}</a>";
-            $relation = $row['relation'];
-            $age = $row['age'];
-            $job = $row['job'];
-            $info = $row['info'];
-            $avatar = $row['avatarperson'];
-            eval ("\$wanted_profile_bit .= \"" . $templates->get("wanted_profile_bit") . "\";");
-        }
-        eval ("\$wanted_profile = \"" . $templates->get("wanted_profile") . "\";");
+    global $db, $mybb, $templates, $lang, $memprofile, $wanted_profile, $theme;
+    $wanted_profile = $wanted_profile_bit = '';
+    if (empty($mybb->settings['wanted_profile']) || empty($memprofile['uid'])) {
+        return;
     }
 
+    $uid = (int)$memprofile['uid'];
+    $viewer = (int)($mybb->user['uid'] ?? 0);
+    $fids = array();
+    foreach (wanted_visible_forums() as $fid => $forum) {
+        if (!$forum['own_only'] || $uid === $viewer) {
+            $fids[] = $fid;
+        }
+    }
+    if (!$fids) {
+        return;
+    }
+
+    $lang->load('wanted');
+    $query = $db->simple_select('threads', 'tid,subject,relation,age,job,info,avatarperson', "uid = {$uid} AND visible = 1 AND closed NOT LIKE 'moved|%' AND fid IN (" . implode(',', $fids) . ')', array('order_by' => 'subject', 'order_dir' => 'ASC'));
+    while ($row = $db->fetch_array($query)) {
+        $wantedlink = '<a href="showthread.php?tid=' . (int)$row['tid'] . '">' . htmlspecialchars_uni($row['subject']) . '</a>';
+        extract(wanted_render_fields($row));
+        $avatar = $avatarperson;
+        eval("\$wanted_profile_bit .= \"" . $templates->get('wanted_profile_bit') . "\";");
+    }
+    if ($wanted_profile_bit !== '') {
+        eval("\$wanted_profile = \"" . $templates->get('wanted_profile') . "\";");
+    }
 }
-
-
